@@ -3,27 +3,24 @@ using SmartPark.Core.Models;
 namespace SmartPark.Core.Services;
 
 /// <summary>
-/// Core pricing engine. Pure calculation service with no external dependencies.
-/// Students: implement this class using TDD (Red-Green-Refactor).
+/// Core pricing engine.
 /// </summary>
 public class ParkingFeeCalculator
 {
-    // ── Pricing constants (from spec §4) ────────────────────────
-
     // Hourly rates (KHR)
     private const decimal MotorcycleRatePerHour = 500m;
-    private const decimal CarRatePerHour = 1_000m;
-    private const decimal SuvRatePerHour = 1_500m;
+    private const decimal CarRatePerHour = 1000m;
+    private const decimal SuvRatePerHour = 1500m;
 
     // Daily caps (KHR)
-    private const decimal MotorcycleDailyCap = 4_000m;
-    private const decimal CarDailyCap = 8_000m;
-    private const decimal SuvDailyCap = 12_000m;
+    private const decimal MotorcycleDailyCap = 4000m;
+    private const decimal CarDailyCap = 8000m;
+    private const decimal SuvDailyCap = 12000m;
 
-    // Time-based rules
+    // Time rules
     private const int GracePeriodMinutes = 30;
-    private const decimal OvernightFlatFee = 2_000m;
-    private const int OvernightHourThreshold = 22; // 10 PM
+    private const decimal OvernightFlatFee = 2000m;
+    private const int OvernightHourThreshold = 22;
 
     // Surcharges
     private const decimal WeekendSurchargeRate = 0.20m;
@@ -34,24 +31,9 @@ public class ParkingFeeCalculator
     private const decimal GoldDiscountRate = 0.25m;
     private const decimal PlatinumDiscountRate = 0.40m;
 
-    // Penalties
-    private const decimal LostTicketPenalty = 20_000m;
+    // Penalty
+    private const decimal LostTicketPenaltyAmount = 20000m;
 
-    /// <summary>
-    /// Calculates the parking fee following the 9-step flow in the spec.
-    /// </summary>
-    /// <remarks>
-    /// Steps:
-    ///   1. Validate: checkOut before checkIn → ArgumentException
-    ///   2. Grace period: total ≤ 30 min → free (lost-ticket penalty still applies)
-    ///   3. Duration: billableHours = ⌈(totalMinutes − 30) / 60⌉, min 1
-    ///   4. Base fee: billableHours × hourlyRate, capped at dailyCap
-    ///   5. Overnight: +2,000 KHR if session spans past 22:00
-    ///   6. Surcharge: weekend +20% OR holiday +50% on baseFee (not both)
-    ///   7. Discount: (baseFee + surcharge) × membershipRate
-    ///   8. Lost ticket: +20,000 KHR (not subject to discounts)
-    ///   9. Total: baseFee + surcharge − discount + overnight + penalty (min 0)
-    /// </remarks>
     public ParkingFeeResult CalculateFee(
         VehicleType vehicleType,
         MembershipTier membership,
@@ -60,9 +42,123 @@ public class ParkingFeeCalculator
         bool isLostTicket = false,
         bool isHoliday = false)
     {
-        // TODO: Implement the 9-step fee calculation using TDD.
-        // Write a failing test first (RED), then implement just enough to pass (GREEN).
-        throw new NotImplementedException(
-            "Implement this method using TDD — see the assignment spec for the 9-step calculation flow.");
+        if (checkOut < checkIn)
+            throw new ArgumentException(
+                "Check-out time cannot be before check-in time.");
+
+        var totalMinutes = (checkOut - checkIn).TotalMinutes;
+
+        decimal baseFee = 0m;
+        decimal surcharge = 0m;
+        decimal discount = 0m;
+        decimal overnightFee = 0m;
+        decimal lostTicketPenalty =
+            isLostTicket ? LostTicketPenaltyAmount : 0m;
+
+        if (totalMinutes > GracePeriodMinutes)
+        {
+            var billableMinutes = totalMinutes - GracePeriodMinutes;
+            var billableHours =
+                (int)Math.Ceiling(billableMinutes / 60.0);
+
+            if (billableHours < 1)
+                billableHours = 1;
+
+            decimal hourlyRate = GetHourlyRate(vehicleType);
+            decimal dailyCap = GetDailyCap(vehicleType);
+
+            baseFee = billableHours * hourlyRate;
+
+            if (baseFee > dailyCap)
+                baseFee = dailyCap;
+
+            // Overnight
+            if (checkIn.Date != checkOut.Date ||
+                checkOut.Hour >= OvernightHourThreshold)
+            {
+                overnightFee = OvernightFlatFee;
+            }
+
+            // Surcharge
+            if (isHoliday)
+            {
+                surcharge = baseFee * HolidaySurchargeRate;
+            }
+            else if (checkIn.DayOfWeek == DayOfWeek.Saturday ||
+                     checkIn.DayOfWeek == DayOfWeek.Sunday)
+            {
+                surcharge = baseFee * WeekendSurchargeRate;
+            }
+
+            // Discount
+            discount =
+                (baseFee + surcharge) *
+                GetDiscountRate(membership);
+        }
+
+        decimal total =
+            baseFee +
+            surcharge -
+            discount +
+            overnightFee +
+            lostTicketPenalty;
+
+        if (total < 0)
+            total = 0;
+
+        return new ParkingFeeResult
+        {
+            BaseFee = baseFee,
+            SurchargeAmount = surcharge,
+            DiscountAmount = discount,
+            LostTicketPenalty = lostTicketPenalty,
+            TotalFee = total,
+            Breakdown =
+                $"Base Fee: {baseFee} KHR, " +
+                $"Surcharge: {surcharge} KHR, " +
+                $"Discount: {discount} KHR, " +
+                $"Overnight Fee: {overnightFee} KHR, " +
+                $"Lost Ticket Penalty: {lostTicketPenalty} KHR, " +
+                $"Total: {total} KHR"
+        };
+    }
+
+    private static decimal GetHourlyRate(
+        VehicleType vehicleType)
+    {
+        return vehicleType switch
+        {
+            VehicleType.Motorcycle => MotorcycleRatePerHour,
+            VehicleType.Car => CarRatePerHour,
+            VehicleType.SUV => SuvRatePerHour,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(vehicleType))
+        };
+    }
+
+    private static decimal GetDailyCap(
+        VehicleType vehicleType)
+    {
+        return vehicleType switch
+        {
+            VehicleType.Motorcycle => MotorcycleDailyCap,
+            VehicleType.Car => CarDailyCap,
+            VehicleType.SUV => SuvDailyCap,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(vehicleType))
+        };
+    }
+
+    private static decimal GetDiscountRate(
+        MembershipTier membership)
+    {
+        return membership switch
+        {
+            MembershipTier.Guest => 0m,
+            MembershipTier.Silver => SilverDiscountRate,
+            MembershipTier.Gold => GoldDiscountRate,
+            MembershipTier.Platinum => PlatinumDiscountRate,
+            _ => 0m
+        };
     }
 }
